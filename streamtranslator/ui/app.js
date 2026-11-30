@@ -1,4 +1,6 @@
 'use strict';
+// The themed dropdown hands its keys to the page: keep them in the list, as the old one did (Esc closes only the list).
+addEventListener('keydown', function (e) { if (e.target.closest && e.target.closest('option')) e.stopImmediatePropagation(); }, true);
 /* StreamTranslator UI. Talks to Python through QWebChannel: api(method, params) -> Promise,
    and on(eventType, fn) for progress/live events pushed from the backend. */
 
