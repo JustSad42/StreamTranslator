@@ -15,6 +15,7 @@ The Rust rewrite of StreamTranslator. The Python 2.x app was removed after 3.4.0
 | `crates/st-live` | Live mode: stream audio to captions, Twitch chat translation, the OBS browser source. |
 | `apps/st-app` | `StreamTranslator.exe`: the Tauri window showing `../streamtranslator/ui` unchanged, its backend, and the floating caption window. |
 | `ui-tests/` | End-to-end tests driving the real app (`smoke.mjs` for clips and tabs, `live.mjs` for live mode). |
+| `StreamTranslator.exe --translate-text` | Headless: text on stdin, English as one JSON line on stdout (used by Framegrab's "This PC" translation). `apps/st-app/src/textmode.rs` |
 | `apps/st-cli` | `streamtranslator-cli.exe`, same arguments as the old Python CLI. |
 | `installer/` | Inno Setup script for the 3.0.0 installer (built by `build-installer.ps1`). |
 

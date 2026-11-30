@@ -6,6 +6,7 @@
 #![windows_subsystem = "windows"]
 
 mod backend;
+mod textmode;
 
 use std::sync::Arc;
 
@@ -88,6 +89,11 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args.len() >= 3 && args[1] == "--selftest" {
         selftest(&args[2]);
+        return;
+    }
+    // before the mutex and any window: a copy used by another app is not "StreamTranslator running"
+    if args.len() >= 2 && args[1] == "--translate-text" {
+        textmode::run();
         return;
     }
     st_appkit::logs::setup();
