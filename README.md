@@ -10,48 +10,9 @@ Download the installer from [Releases](https://github.com/JustSad42/StreamTransl
 
 The channels, VODs and captions in these screenshots are made up.
 
-## New in 2.3
-
-- **YouTube and Kick VODs** work in the Clip tab, not just Twitch.
-- **Faster clips:** the sound downloads first and Whisper starts on it while the video is still downloading.
-  Translating text is about 6x faster (400 sentences: 9 s → 1.6 s), and reading champions off the screen
-  is about 4x faster (40 s → 10 s).
-- **Re-running a section reuses its downloads** (and the champions it found), so trying another model or
-  setting starts straight away.
-- **Subtitles line up exactly with the video:** Twitch video downloads can start a second or more off the
-  requested time; the app now measures that and moves the subtitles to match. Transcript VOD times are exact.
-- **Slang list:** gamer slang the translator would take literally ("jugadón", "de menos a más", "amassou",
-  "tilteado") is swapped for plain English before translating. 68 phrases built in; add your own in the
-  Glossary tab and test them there.
-- **Label speakers:** when several people talk (duo partner, co-casters), other voices get coloured subtitles
-  and "Speaker 2:" in the transcript. Uses a 26 MB voice model on the CPU (a couple of seconds per clip).
-- **What's new** shows after each update, with **Go back to the old version** if the new one has problems.
-- **Report a problem** (Settings): opens a GitHub issue with the version and recent log filled in, for you to
-  check and submit. If the app ever closes unexpectedly, it offers this at the next start.
-- Fixed: the app could crash when reading champions from the video at the same time as transcribing.
-
-## New in 2.2
-
-- **Updates itself:** at startup the app checks this repo's latest release. When there's a newer version,
-  click **Update now**: it downloads the installer, checks it against the SHA-256 GitHub publishes,
-  installs it silently and reopens. Your settings, history, glossary, models and GPU libraries are kept.
-  Turn the check off in Settings → App.
-
-## New in 2.1
-
-- **Two-step translation (default):** Whisper writes down what was said in the original language, then
-  Meta's NLLB translator (on your GPU) turns it into English. It keeps every sentence, which Whisper's
-  built-in translation tends to drop. Choose **Turbo** for ~3x faster jobs, or **Whisper only** for the old method.
-  Translator size (Better 1.3B / Standard 600M) is in Settings and also applies to chat.
-- **Reads who's in the game:** champion portraits (matched against Riot's icons) and player names
-  (OCR) are fed to Whisper for that job. Tested: 16 of 20 champions right on two broadcast streams.
-- **Subtitles-only jobs download just the audio** (a minute of audio in ~3 s).
-- **Small installer (362 MB, was 1.8 GB):** a setup screen on first run finds GPU libraries already on
-  the PC (CUDA Toolkit, Faster-Whisper-XXL, Subtitle Edit) or downloads NVIDIA's official ones
-  (1.25 GB, checksum-checked), downloads models, or uses a faster-whisper model folder you already have.
-  FFmpeg is bundled. Voice isolation now runs on DirectML (any GPU, and faster).
-
 ## Clip tab: a VOD section, translated
+
+Works with Twitch, YouTube and Kick VODs, and with video files on your PC (**Video file**).
 
 ![Typing a channel name lists their recent VODs](docs/screenshots/clip-vods.png)
 
@@ -94,6 +55,22 @@ Type a channel (or paste any Twitch / YouTube / Kick live link) and press **Go l
 - A transcript and SRT saved to `Videos\StreamTranslator\Live\`.
 
 Turn off the League glossary for non-League streams.
+
+## Team voice: your own call, captioned
+
+![Live tab in Team voice mode: each line of the call in English with the speaker's name](docs/screenshots/team-voice.png)
+
+Switch the Live tab to **Team voice** to translate your team's call, with each speaker's name in their own colour.
+
+1. Choose how to hear the call:
+   - **Discord bot:** paste your bot token, press **Connect**, send the invite link to whoever manages the
+     server, and pick the voice channel. The bot hears everyone separately, so lines are named automatically.
+   - **Audio device:** pick the device the call plays on and, if you like, your microphone. Teach each
+     teammate's voice once (about 15 seconds) so their lines are named.
+2. Pick the spoken language and press **Start**. Captions show in the app, the floating window and OBS.
+3. While it runs: **Hide** someone from stream, click a wrong word to fix it for good, and change the OBS
+   look under **Caption style**.
+4. When you stop, a recap shows who talked, with an `.srt` file named by speaker.
 
 ## History tab
 
@@ -154,7 +131,7 @@ Needs an NVIDIA GPU for speed (it falls back to the CPU, which is slow).
 ## Publishing an update
 
 ```
-powershell -ExecutionPolicy Bypass -File release.ps1 -Version 3.4.1 -Notes "What changed"
+powershell -ExecutionPolicy Bypass -File release.ps1 -Version 3.6.0 -Notes "What changed"
 ```
 
 Sets the version, runs the tests, builds the installer, commits, tags, pushes and creates the GitHub
