@@ -47,7 +47,7 @@ Fetch "https://www.nuget.org/api/v2/package/Microsoft.AI.DirectML/1.15.4" "$dl\d
 # yt-dlp's official folder build (starts in 0.3 s; the single-file exe unpacks itself every run). The app updates it later.
 Fetch "https://github.com/yt-dlp/yt-dlp/releases/download/2026.10.26/yt-dlp_win.zip" "$dl\yt-dlp_win.zip" "FD51B212CF8380C7A52EE08C0D6BE7F3C59B2F2C832EAF7B45ACFAE6EAB57419"
 # Silero VAD v6, the same file faster-whisper ships
-Fetch "https://github.com/SYSTRAN/faster-whisper/raw/master/faster_whisper/assets/silero_vad_v6.onnx" "$dl\silero_vad_v6.onnx" "4CBF549B8326F60F80F2536D9EEFEB450A9ABE83365A098031C89719F1BE17D2"
+Fetch "https://github.com/SYSTRAN/faster-whisper/raw/dea24cbcc6cbef23ff599a63be0bbb647a0b23d6/faster_whisper/assets/silero_vad_v6.onnx" "$dl\silero_vad_v6.onnx" "4CBF549B8326F60F80F2536D9EEFEB450A9ABE83365A098031C89719F1BE17D2"
 
 if (-not $SkipCargo) {
     Write-Host "Building the app (first time: CTranslate2 for every GPU generation takes a long time)..." -ForegroundColor Cyan

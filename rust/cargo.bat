@@ -12,4 +12,5 @@ set "CUDA_TOOLKIT_ROOT_DIR=%CUDA_PATH%"
 set "PATH=%CUDA_REDIST%\bin;C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin;C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\Ninja;%PATH%"
 set CMAKE_GENERATOR=Ninja
 if "%CUDA_ARCH_LIST%"=="" set CUDA_ARCH_LIST=8.9
-cargo %*
+rem the .exe: a bare "cargo" would find this file again when run from its own folder
+cargo.exe %*
