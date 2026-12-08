@@ -225,5 +225,5 @@ pub fn gpu_name() -> String {
 }
 
 pub fn status() -> Value {
-    json!({"gpu": gpu_libs(), "models": model_status(), "ffmpeg": ffmpeg(), "has_nvidia": has_nvidia()})
+    json!({"gpu": gpu_libs(), "models": model_status(), "ffmpeg": ffmpeg(), "twitch_replay": st_media::tools::twitch_downloader_exe().is_ok(), "has_nvidia": has_nvidia()})
 }

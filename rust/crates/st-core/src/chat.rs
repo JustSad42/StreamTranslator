@@ -76,7 +76,6 @@ pub struct Message {
 /// A raw IRC line -> a chat message, or None for anything that isn't one.
 pub fn parse_line(ln: &str, now: f64) -> Option<Message> {
     static LINE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:@(\S+) )?:(\w+)!\S+ PRIVMSG #\w+ :(.*)$").unwrap());
-    static LETTERS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[^\W\d_]{2}").unwrap());
     let m = LINE.captures(ln)?;
     let tags: std::collections::HashMap<&str, &str> = m.get(1).map_or("", |t| t.as_str()).split(';').filter_map(|kv| kv.split_once('=')).collect();
     let mut text = m[3].to_string();
@@ -99,15 +98,20 @@ pub fn parse_line(ln: &str, now: f64) -> Option<Message> {
         }
     }
     let plain: String = plain.into_iter().collect();
-    let words: Vec<&str> = plain.split_whitespace().filter(|w| !EMOTES.contains(w) && !w.starts_with('@')).collect();
     let nonempty = |k: &str| tags.get(k).copied().filter(|v| !v.is_empty());
-    let core = strip_laughs(&words.join(" "));
-    let translate = core.chars().count() >= 3 && LETTERS.is_match(&core) && !is_english(&core);
     Some(Message {
         id: nonempty("id").map(String::from).unwrap_or_else(|| crate::py::float_repr(now)),
         user: nonempty("display-name").unwrap_or(&m[2]).to_string(),
         color: tags.get("color").copied().unwrap_or("").to_string(),
         text,
-        core: translate.then_some(core),
+        core: translation_text(&plain),
     })
+}
+
+/// Strip emotes, mentions and laughter before passing a message to the translator.
+pub fn translation_text(text: &str) -> Option<String> {
+    static LETTERS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[^\W\d_]{2}").unwrap());
+    let words: Vec<&str> = text.split_whitespace().filter(|w| !EMOTES.contains(w) && !w.starts_with('@')).collect();
+    let core = strip_laughs(&words.join(" "));
+    (core.chars().count() >= 3 && LETTERS.is_match(&core) && !is_english(&core)).then_some(core)
 }

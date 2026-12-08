@@ -208,7 +208,7 @@ function initClip() {
   $$('#results .res').forEach(b => b.onclick = () => {
     const r = S.lastResult; if (!r) return;
     if (b.dataset.open === 'edit') return openEditor(r.folder, r.channel);
-    api('os.open', { path: { subbed: r.subbed || r.clip, srt: r.srt, transcript: r.transcript, folder: r.folder }[b.dataset.open] });
+    api('os.open', { path: { subbed: r.chat_video || r.subbed || r.clip, srt: r.srt, transcript: r.transcript, folder: r.folder }[b.dataset.open] });
   });
 
   // sync
@@ -266,11 +266,24 @@ function vodGrid(root, login, vods, pick) {
     h('div', { class: 'tt' }, h('b', {}, v.title), h('span', {}, `${login} · ${v.start_ts ? ago(v.start_ts) : ''}`)))));
 }
 
+$('#archiveRefresh').onclick = async () => {
+  const vod = S.vod, button = $('#archiveRefresh');
+  button.disabled = true;
+  try {
+    const { vod: refreshed } = await api('source.load', { text: vod.url });
+    if (S.vod === vod && refreshed.id === vod.id) setVod(refreshed, [S.tl.lo, S.tl.hi]);
+  } catch (e) { toast(e.message, 'bad', 8000); }
+  finally { button.disabled = false; }
+};
+
 function setVod(v, range) {
   S.vod = v; S.frameCache = S.frameCache || new Map();
   const card = $('#sectionCard'); card.hidden = false; card.classList.remove('reveal'); void card.offsetWidth; card.classList.add('reveal');
   $('#vodThumb').src = v.thumbnail || ''; $('#vodTitle').textContent = v.title;
   $('#vodSub').textContent = `${v.channel} · ${durTxt(v.duration)}${v.start_ts ? ' · streamed ' + ago(v.start_ts) : ''}`;
+  $('#archiveRefresh').hidden = !v.growing_archive;
+  $('#replayOption').hidden = v.site !== 'twitch';
+  if (v.growing_archive) $('#vodSub').textContent = `${v.channel} · Live archive available through ${fmt(Math.floor(v.duration))}`;
   const d = v.duration || 1;
   let lo, hi;
   if (range) [lo, hi] = range;
@@ -300,6 +313,10 @@ function renderTL() {
   Object.assign(TL.mr.style, { left: b + '%', right: 0 });
   [lo, hi].forEach((t, i) => { const hd = TL.hs[i]; hd.style.left = xOf(t) + '%'; hd.style.display = t < v0 - .5 || t > v1 + .5 ? 'none' : ''; hd.classList.toggle('active', i === active && document.activeElement === TL.el); });
   TL.el1.classList.toggle('on', v0 > 0.5); TL.el2.classList.toggle('on', v1 < S.tl.dur - 0.5);
+  $('#startIn').setAttribute('aria-invalid', String(lo > S.tl.dur));
+  $('#endIn').setAttribute('aria-invalid', String(hi > S.tl.dur));
+  $('#startIn').classList.toggle('bad', lo > S.tl.dur);
+  $('#endIn').classList.toggle('bad', hi > S.tl.dur);
   if (document.activeElement !== $('#startIn')) $('#startIn').value = fmt(lo);
   if (document.activeElement !== $('#endIn')) $('#endIn').value = fmt(hi);
   $('#lenPill').textContent = fmt(hi - lo);
@@ -381,7 +398,8 @@ function initTimeline() {
     const apply = () => {
       const v = parseTs(el.value); if (v == null) { el.classList.remove('bad'); void el.offsetWidth; el.classList.add('bad'); toast('Times look like 1:02:30, 62:30, or 1h2m30s', 'warn', 2500); return; }
       el.classList.remove('bad');
-      if (i === 0) { S.tl.lo = clamp(v, 0, S.tl.dur); if (S.tl.hi < S.tl.lo) S.tl.hi = S.tl.lo; } else { S.tl.hi = clamp(v, 0, S.tl.dur); if (S.tl.lo > S.tl.hi) S.tl.lo = S.tl.hi; }
+      const limit = S.vod?.growing_archive ? Infinity : S.tl.dur;
+      if (i === 0) { S.tl.lo = clamp(v, 0, limit); if (S.tl.hi < S.tl.lo) S.tl.hi = S.tl.lo; } else { S.tl.hi = clamp(v, 0, limit); if (S.tl.lo > S.tl.hi) S.tl.lo = S.tl.hi; }
       if (S.tl.lo < S.tl.v0 || S.tl.hi > S.tl.v1) zoomSel(); renderTL(); commitRange();
     };
     el.addEventListener('keydown', e => { if (e.key === 'Enter') { apply(); el.blur(); } });
@@ -403,6 +421,9 @@ async function loadFrame(i) {
   if (!S.vod) return;
   const t = Math.round(i ? S.tl.hi : S.tl.lo); const box = i ? $('#frameEnd') : $('#frameStart'); const img = $('img', box);
   const key = S.vod.id + ':' + t; const req = ++frameReq[i];
+  if (S.vod.growing_archive && t > S.tl.dur) {
+    img.classList.remove('on'); box.classList.remove('loading'); return;
+  }
   const show = u => { img.onload = () => { if (req === frameReq[i]) { img.classList.add('on'); box.classList.remove('loading'); } }; img.src = u; };
   if (S.frameCache.has(key)) return show(S.frameCache.get(key));
   img.classList.remove('on'); box.classList.add('loading');
@@ -505,8 +526,8 @@ S.viewJob = null;
 const J = id => (S.jobs[id] = S.jobs[id] || { steps: [], lines: [], start: 0, f: -1, stage: 0 });
 const finished = id => { const j = S.jobs[id]; return !j || j.result || j.error || j.cancelled; };
 function jobParams(vod, lo, hi) {
-  return { url: vod.url, vod_id: vod.id, start: lo, end: hi, out_dir: S.settings.out_dir, quality: qualSeg.get(), model: modelSeg.get(),
-    language: $('#langSel').value, orig: $('#origTog').checked, burn: $('#burnTog').checked, position: $('#posPick .on').dataset.v,
+  return { url: vod.url, vod_id: vod.id, growing_archive: vod.growing_archive, start: lo, end: hi, out_dir: S.settings.out_dir, quality: qualSeg.get(), model: modelSeg.get(),
+    language: $('#langSel').value, orig: $('#origTog').checked, replay_chat: vod.site === 'twitch' && $('#replayTog').checked, burn: $('#burnTog').checked || (vod.site === 'twitch' && $('#replayTog').checked), position: $('#posPick .on').dataset.v,
     size: sizeSeg.get(), champions: champsClip.get(), use_glossary: $('#glossClip').checked, isolate: $('#isoClip').checked,
     method: methodSeg.get(), auto_details: $('#autoClip').checked, speakers: $('#spkClip').checked,
     label: `${vod.channel} · ${fmt(lo)}–${fmt(hi)}` };
@@ -528,6 +549,7 @@ function stepsFor(p) {
   else { s.push('Translating to English'); if (p.orig) s.push('Transcribing original language'); }
   if (p.speakers) s.push('Telling speakers apart');
   if (p.burn) s.push(local ? 'Cutting out the video' : 'Downloading video', 'Burning subtitles into video');
+  if (p.replay_chat) s.push("Translating Twitch chat");
   return s;
 }
 async function queueJobs(list) {
@@ -543,6 +565,10 @@ async function queueJobs(list) {
 }
 async function startClip() {
   if (!S.vod) return;
+  if (S.vod.growing_archive && S.tl.hi > S.tl.dur) {
+    toast('Twitch has published through ' + fmt(Math.floor(S.tl.dur)) + '. Refresh the archive or choose an earlier end.', 'warn', 8000);
+    return;
+  }
   const p = jobParams(S.vod, S.tl.lo, S.tl.hi);
   if (p.end - p.start > 7200 && !confirm(`That section is ${fmt(p.end - p.start)} long. Translate all of it?`)) return;
   await queueJobs([p]);
@@ -612,14 +638,14 @@ function addLine(id, l) {
   const feed = $('#clipFeed'); const near = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 60;
   feed.append(lineEl(x, l)); if (near) feed.scrollTop = feed.scrollHeight;
 }
-const doneTitle = r => r.kind === 'burn' ? 'Edited subtitles burned in' : `${r.language_name} → English · ${r.segments} lines`;
+const doneTitle = r => r.kind === 'replay_chat' ? 'Twitch chat replay finished' : r.kind === 'burn' ? 'Edited subtitles burned in' : `${r.language_name} → English · ${r.segments} lines`;
 function showResults(x) {
   const r = $('#results'); const res = x.result;
-  r.hidden = !res || res.kind === 'burn' && !res.subbed;
+  r.hidden = !res || res.kind === 'burn' && !res.subbed || res.kind === 'replay_chat' && !res.chat_video;
   if (!res) return;
   S.lastResult = res.kind === 'burn' ? { ...(S.lastResult || {}), ...res } : res;
   $('.res[data-open=subbed] b').textContent = res.subbed ? 'Play video' : 'Play clip';
-  $('.res[data-open=subbed] span').textContent = res.subbed ? 'subtitles burned in' : 'no subtitles burned';
+  $('.res[data-open=subbed] span').textContent = res.chat_video ? 'subtitles and translated chat' : res.subbed ? 'subtitles burned in' : 'no subtitles burned';
   $('.res[data-open=edit]').hidden = res.kind === 'burn';
 }
 on('clip.stage', m => {
@@ -643,6 +669,11 @@ on('clip.log', m => addLine(m.job, { log: true, text: m.text }));
 on('clip.done', m => {
   const x = J(m.job); x.result = m; updateMini(m.job);
   if (m.kind === 'burn') { toast('The edited video is ready.', 'good'); onBurnDone(m); }
+  else if (m.kind === 'replay_chat') {
+    toast(m.chat_status === 'empty' ? 'No chat messages in this range.' : 'The video with chat is ready.', 'good');
+    if (!$('#editor').hidden && ED.folder === m.folder && !ED.dirty) openEditor(m.folder);
+  }
+  else if (m.chat_error) toast('Video ready. Twitch chat is unavailable. Open Edit subtitles to retry chat.', 'bad', 9000);
   else toast(`Done: ${m.channel || ''} · ${m.segments} lines translated from ${m.language_name}.`, 'good');
   if (S.viewJob === m.job) viewJob(m.job);
 });
@@ -689,7 +720,13 @@ function initLive() {
   const ovLabels = () => { $('#ovFontV').textContent = $('#ovFont').value + 'px'; $('#ovBgV').textContent = $('#ovBg').value + '%'; }; ovLabels();
   const ovStyle = () => { ovLabels(); const font = +$('#ovFont').value, bg = $('#ovBg').value / 100; S.settings.overlay_font = font; S.settings.overlay_bg = bg; saveSettings(); api('overlay.style', { font, bg }); };
   $('#ovFont').oninput = ovStyle; $('#ovBg').oninput = ovStyle;
-  $('#ovTog').onchange = async e => { const shown = await api('overlay.show', { show: e.target.checked }); if (shown) api('overlay.style', { font: +$('#ovFont').value, bg: $('#ovBg').value / 100, orig: $('#liveOrig').checked }); };
+  $('#ovChat').onchange = e => {
+    if (!$('#ovTog').checked && e.target.checked) {
+      $('#ovTog').checked = true;
+      $('#ovTog').dispatchEvent(new Event('change'));
+    } else if ($('#ovTog').checked) api('overlay.style', { chat: e.target.checked });
+  };
+  $('#ovTog').onchange = async e => { const shown = await api('overlay.show', { show: e.target.checked }); if (shown) api('overlay.style', { font: +$('#ovFont').value, bg: $('#ovBg').value / 100, orig: $('#liveOrig').checked, chat: $('#ovChat').checked }); };
   $('#obsBtn').onclick = async () => { const url = await api('obs.url'); const box = $('#obsUrl'); $('code', box).textContent = url; box.hidden = false; };
   $('#obsCopy').onclick = () => { api('os.copy', { text: $('#obsUrl code').textContent }); toast('OBS link copied', 'good', 2000); };
   initObsStyle();
@@ -1375,7 +1412,7 @@ function renderHistory() {
 }
 function histCard(e, i) {
   const isClip = e.type === 'clip'; const hits = S.histHits && S.histHits[e.id];
-  const play = () => api('os.open', { path: isClip ? (e.subbed || e.clip) : e.transcript });
+  const play = () => api('os.open', { path: isClip ? (e.chat_video || e.subbed || e.clip) : e.transcript });
   const len = isClip ? fmt(e.end - e.start) : fmt(e.duration || 0);
   return h('div', { class: 'hcard' + (e.exists ? '' : ' missing'), style: `animation-delay:${Math.min(i, 20) * 30}ms` },
     h('div', { class: 'th', style: e.thumb_url ? `background-image:url("${e.thumb_url}")` : '', onclick: play, title: isClip ? 'Play' : 'Open transcript' },
@@ -1386,7 +1423,8 @@ function histCard(e, i) {
       h('div', { class: 'meta' }, [e.channel, ago(e.created), isClip ? (e.language_name || '') : 'live', `${e.lines || 0} lines`, e.edited ? 'edited' : ''].filter(Boolean).join(' · ') + (e.exists ? '' : ' · files moved or deleted')),
       hits && hits.snippets.length ? h('div', { class: 'snips' }, hits.snippets.map(s => h('div', { html: (s.time ? `<em>${esc(s.time)}</em>` : '') + highlight(s.text, S.histQ) }))) : null,
       h('div', { class: 'acts' },
-        isClip ? h('button', { class: 'btn ghost sm', onclick: play }, 'Play') : null,
+        isClip ? h('button', { class: 'btn ghost sm', onclick: play }, e.chat_video ? 'Play with chat' : 'Play') : null,
+        isClip && e.chat_video && e.subbed ? h('button', { class: 'btn ghost sm', onclick: () => api('os.open', { path: e.subbed }) }, 'Subtitles only') : null,
         isClip ? h('button', { class: 'btn ghost sm', onclick: () => openEditor(e.folder, e.channel) }, 'Edit subtitles') : null,
         h('button', { class: 'btn ghost sm', onclick: () => api('os.open', { path: e.transcript }) }, 'Transcript'),
         isClip ? h('button', { class: 'btn ghost sm', onclick: () => reopenClip(e) }, 'Re-open section') : null,
@@ -1411,6 +1449,17 @@ function initEditor() {
   $('#edClose').onclick = () => closeEditor();
   $('#edSave').onclick = () => saveSubs(true);
   $('#edBurn').onclick = burnSubs;
+  $('#retryChat').onclick = async () => {
+    $('#retryChat').disabled = true;
+    try {
+      ED.chatJob = await api('subs.retry_chat', { folder: ED.folder });
+      $('#edState').textContent = 'Twitch chat replay queued…';
+    } catch (e) { toast(e.message, 'bad'); $('#retryChat').disabled = false; }
+  };
+  const chatFinished = m => { if (m.job === ED.chatJob) $('#retryChat').disabled = false; };
+  on('clip.done', chatFinished);
+  on('clip.error', chatFinished);
+  on('clip.cancelled', chatFinished);
   $('#edSetStart').onclick = () => setCueEdge('start'); $('#edSetEnd').onclick = () => setCueEdge('end');
   $('#edSplit').onclick = splitCue; $('#edAdd').onclick = addCue;
   const v = $('#edVideo');
@@ -1426,12 +1475,20 @@ async function openEditor(folder, title) {
   if (!folder) return;
   $('#editor').hidden = false; ED.folder = folder; ED.dirty = false; ED.sel = -1;
   $('#edTitle').textContent = title || 'Subtitles'; $('#edLoading').hidden = false; $('#edLoading span').textContent = 'Preparing preview…';
+  ED.chat = []; ED.chatIndex = -1;
+  $('#edChat').hidden = true; $('#edChatRows').replaceChildren(); $('#retryChat').hidden = true;
   $('#edBar').style.width = '0'; $('#edList').innerHTML = ''; $('#edState').textContent = '';
   const probe = document.createElement('video');
   const h264 = !!probe.canPlayType('video/mp4; codecs="avc1.42E01E, mp4a.40.2"');
   const av1 = !!probe.canPlayType('video/webm; codecs="av01.0.05M.08, opus"');
   try {
     const r = await api('subs.open', { folder, h264, av1 });
+    if ($('#editor').hidden || ED.folder !== folder) return;
+    ED.chat = r.chat || [];
+    $('#edChat').hidden = !ED.chat.length;
+    $('#retryChat').hidden = !['pending', 'unavailable'].includes(r.meta.chat_status);
+    $('#retryChat').disabled = false;
+    $('#retryChat').title = r.meta.chat_error || '';
     ED.cues = r.cues.map(c => ({ ...c })); ED.meta = r.meta;
     ED.position = r.meta.position || 'Above game HUD'; ED.size = r.meta.size || 'Medium'; edPos.set(ED.position); edSize.set(ED.size);
     $('#edTitle').textContent = `${r.meta.channel} · ${fmt(r.meta.start)} – ${fmt(r.meta.end)}`;
@@ -1471,6 +1528,18 @@ function selectCue(i, seek) {
   if (seek && ED.cues[i]) $('#edVideo').currentTime = ED.cues[i].start + 0.01;
 }
 function markNow() {
+  const chat = ED.chat || [];
+  const playhead = $('#edVideo').currentTime;
+  let lo = 0, hi = chat.length;
+  while (lo < hi) {
+    const mid = Math.floor((lo + hi) / 2);
+    if (chat[mid].time <= playhead) lo = mid + 1; else hi = mid;
+  }
+  if (lo !== ED.chatIndex) {
+    ED.chatIndex = lo;
+    $('#edChatRows').replaceChildren(...chat.slice(Math.max(0, lo - 6), lo).reverse().map(m =>
+      h('p', { title: m.text }, h('strong', {}, m.user + ': '), m.en || m.text)));
+  }
   const v = $('#edVideo'); const t = v.currentTime || 0; const i = ED.cues.findIndex(c => t >= c.start && t < c.end);
   $$('.cue').forEach(r => r.classList.toggle('now', +r.dataset.i === i));
   if (i >= 0 && !v.paused) { const row = $(`.cue[data-i="${i}"]`); const list = $('#edList');
@@ -1603,6 +1672,9 @@ function renderSetup() {
   const iso = st.models.isolation;
   L.append(srow('isolation', iso.ok, 'Voice isolation model (optional)',
     iso.ok ? 'Ready.' : 'Removes game sound and music before Whisper listens. 66 MB.', iso.ok ? null : dl('isolation', '', 'Download 66 MB'), false));
+  L.append(srow('twitch-replay', st.twitch_replay, 'Twitch chat replay (optional)',
+    st.twitch_replay ? 'TwitchDownloaderCLI is available.' : 'Extract TwitchDownloaderCLI beside the app or into %LOCALAPPDATA%/StreamTranslator/twitch-downloader.',
+    st.twitch_replay ? null : h('button', { class: 'btn ghost sm', onclick: () => api('os.open', { path: 'https://github.com/lay295/TwitchDownloader/releases/tag/1.56.6' }) }, 'Get Windows x64 release'), false));
   const f = st.ffmpeg;
   L.append(srow('ffmpeg', f.ok, 'FFmpeg (video and audio)', f.ok ? `Ready: ${f.source}` : 'Not found. Install it with: winget install Gyan.FFmpeg',
     f.ok ? null : h('button', { class: 'btn ghost sm', onclick: () => { api('os.copy', { text: 'winget install Gyan.FFmpeg' }); toast('Command copied', 'good', 1500); } }, 'Copy command'), !f.ok));

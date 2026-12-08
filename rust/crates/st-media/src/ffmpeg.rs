@@ -69,13 +69,24 @@ pub fn run_ffmpeg(args: &[String], duration: f64, progress: Progress, cancel: &C
     Ok(())
 }
 
+/// The container must actually span the requested interval and start near PTS zero.
+pub fn archive_cut_complete(path: &Path, duration: f64) -> bool {
+    crate::local::probe(path).is_ok_and(|p| {
+        p.start_time.abs() <= 0.06 && p.duration > 0.0 && (p.duration - duration).abs() <= 0.12
+    })
+}
+
 /// Download `start..end` of the VOD with stream copy. `audio_only` takes the sound-only rendition
 /// (accurate start); video snaps to a keyframe, which the job measures and corrects later.
 pub fn download_section(info: &VodInfo, quality: &str, start: f64, end: f64, out: &Path, progress: Progress, cancel: &Cancel, audio_only: bool) -> Result<()> {
     let dur = end - start;
     let ss = vec!["-ss".to_string(), format!("{start:.3}")];
     let (inputs, maps): (Vec<String>, Vec<&str>) = if audio_only {
-        let url = info.streams.get("Audio").or_else(|| info.streams.get("480p")).or_else(|| info.streams.get("Source")).cloned().unwrap_or_default();
+        let url = if info.growing_archive {
+            info.streams.get(quality).map(String::as_str).unwrap_or_else(|| info.source_stream()).to_owned()
+        } else {
+            info.streams.get("Audio").or_else(|| info.streams.get("480p")).or_else(|| info.streams.get("Source")).cloned().unwrap_or_default()
+        };
         ([ss.clone(), vec!["-i".into(), url]].concat(), vec!["-map", "0:a:0", "-vn"])
     } else {
         let q = if info.streams.contains_key(quality) { quality } else { "Source" };
@@ -88,6 +99,39 @@ pub fn download_section(info: &VodInfo, quality: &str, start: f64, end: f64, out
             ([ss.clone(), vec!["-i".into(), url]].concat(), vec!["-map", "0:v:0?", "-map", "0:a:0?"])
         }
     };
+    if info.growing_archive {
+        let input = inputs.get(3).map(String::as_str).unwrap_or_default();
+        let (playlist, relative_start) = crate::ytdlp::archive_playlist(input, &info.user_agent, start, end)?;
+        cancel.check()?;
+        let name = out.file_name().unwrap_or_default().to_string_lossy();
+        let partial = out.with_file_name(format!("partial-{name}"));
+        let manifest = out.with_file_name(format!("partial-{name}.m3u8"));
+        std::fs::write(&manifest, playlist)?;
+        let mut args = Vec::new();
+        args.extend(["-protocol_whitelist", "file,https,tcp,tls", "-allowed_extensions", "ALL", "-i"].map(String::from));
+        args.push(manifest.to_string_lossy().into_owned());
+        args.extend(["-ss".into(), format!("{relative_start:.6}"), "-t".into(), format!("{dur:.3}"),
+            "-map".into(), if audio_only { "0:a:0" } else { "0:v:0" }.into()]);
+        if !audio_only {
+            args.extend(["-map", "0:a:0", "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p"].map(String::from));
+        }
+        args.extend(["-c:a", "aac", "-movflags", "+faststart"].map(String::from));
+        args.push(partial.to_string_lossy().into_owned());
+        let result = (|| {
+            run_ffmpeg(&args, dur, progress, cancel, None)?;
+            if !archive_cut_complete(&partial, dur) {
+                return job_err("Twitch did not supply the complete requested interval. Refresh and retry.");
+            }
+            cancel.check()?;
+            std::fs::rename(&partial, out)?;
+            Ok(())
+        })();
+        let _ = std::fs::remove_file(manifest);
+        if result.is_err() {
+            let _ = std::fs::remove_file(&partial);
+        }
+        return result;
+    }
     // the .mp4/.m4a writer adds the ADTS->ASC fix for AAC by itself (and skips it for Opus)
     let mut args = ua_args(&info.user_agent);
     args.extend(inputs);

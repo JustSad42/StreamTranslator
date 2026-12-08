@@ -6685,6 +6685,7 @@ dependencies = [
  "serde_json",
  "st-core",
  "ureq",
+ "url",
 ]
 
 [[package]]

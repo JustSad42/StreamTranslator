@@ -22,6 +22,7 @@ pub struct OverlayStyle {
     pub font_px: f64,
     pub bg_alpha: f64,
     pub show_orig: bool,
+    show_chat: bool,
     /// the app's interface size when the window was made
     pub scale: f64,
     pub width: f64,
@@ -29,7 +30,7 @@ pub struct OverlayStyle {
 
 impl Default for OverlayStyle {
     fn default() -> Self {
-        OverlayStyle { font_px: 30.0, bg_alpha: 0.55, show_orig: true, scale: 1.0, width: 900.0 }
+        OverlayStyle { font_px: 30.0, bg_alpha: 0.55, show_orig: true, show_chat: false, scale: 1.0, width: 900.0 }
     }
 }
 
@@ -49,10 +50,26 @@ body:hover #hint{display:block}
 .t.team{font-size:calc(var(--size,30px)*.85)} .who{font-weight:800}
 .o{text-align:center;font-weight:400;color:rgba(190,190,205,.86);font-size:max(12px,calc(var(--size,30px)*.55));
  text-shadow:-1.5px 0 #000c,1.5px 0 #000c,0 -1.5px #000c,0 1.5px #000c}
+#sideChat{position:absolute;inset:30px 16px 140px;padding:8px 12px;color:#fff;background:#171421;border-radius:10px;overflow:hidden;font-size:15px;overflow-wrap:anywhere}
+#sideChat p{margin:5px 0}
+#box.chat{top:auto;min-height:130px}
 </style></head><body>
+<aside id="sideChat" aria-labelledby="sideTitle" hidden><b id="sideTitle">Twitch chat</b><div id="sideRows"></div></aside>
 <div id="box" data-tauri-drag-region><div id="hint">drag to move · scroll: text size · ctrl+scroll: width · right-click: hide</div></div>
 <script>
 const T = window.__TAURI__, box = document.getElementById('box'), hint = document.getElementById('hint'), root = document.documentElement;
+const side = document.getElementById('sideChat'), rows = document.getElementById('sideRows'), messages = new Map();
+T.event.listen('overlay-chat', ({payload: m}) => {
+  if (!m) messages.clear();
+  else messages.set(m.id, m);
+  while (messages.size > 9) messages.delete(messages.keys().next().value);
+  rows.replaceChildren(...Array.from(messages.values()).reverse().map(m => {
+    const row = document.createElement('p'), user = document.createElement('b');
+    user.textContent = m.user + ': ';
+    row.append(user, m.en || m.text);
+    return row;
+  }));
+});
 let cap = { text: 'Captions will appear here', orig: '', partial: false }, showOrig = true, fade;
 function render() {
   box.querySelectorAll('.t,.o').forEach(e => e.remove());
@@ -74,6 +91,7 @@ T.event.listen('overlay-caption', e => {
 T.event.listen('overlay-style', e => {
   const m = e.payload;
   root.style.setProperty('--size', m.size + 'px'); root.style.setProperty('--bg', m.bg); root.style.setProperty('--hint', m.hint + 'px');
+  side.hidden = !m.chat; box.classList.toggle('chat', !!m.chat);
   showOrig = m.orig; render();
 });
 document.addEventListener('mousedown', e => { if (e.button === 0) T.window.getCurrentWindow().startDragging(); });
@@ -144,6 +162,7 @@ impl Backend {
             }
         }
         if stopped {
+            let _ = self.app.emit("overlay-chat", Value::Null);
             if let Some(live) = live {
                 self.save_live(live);
             }
@@ -503,10 +522,20 @@ impl Backend {
             c.stop();
         }
         let live = self.live.lock().unwrap().as_ref().map(Arc::downgrade);
+        let chat_live = live.clone();
         let get_lang = Box::new(move || live.as_ref().and_then(|l| l.upgrade()).and_then(|l| l.language()));
         let size = Some(self.settings.lock().unwrap().str("translator")).filter(|t| !t.is_empty()).unwrap_or("better".into());
         let app = self.app.clone();
-        let emit: Emit = Arc::new(move |kind: &str, data: Value| app.state::<Arc<Backend>>().emit(kind, data));
+        let _ = self.app.emit("overlay-chat", Value::Null);
+        let emit: Emit = Arc::new(move |kind: &str, data: Value| {
+            if kind == "chat.message" {
+                if !chat_live.as_ref().and_then(|l| l.upgrade()).is_some_and(|l| !l.is_stopped()) {
+                    return;
+                }
+                let _ = app.emit("overlay-chat", data.clone());
+            }
+            app.state::<Arc<Backend>>().emit(kind, data);
+        });
         let chat = ChatSession::new(channel, &size, get_lang, self.engines.clone(), emit);
         chat.start();
         *self.chat.lock().unwrap() = Some(chat);
@@ -517,6 +546,7 @@ impl Backend {
             if let Some(c) = self.chat.lock().unwrap().take() {
                 c.stop();
             }
+            let _ = self.app.emit("overlay-chat", Value::Null);
             self.emit("chat.status", json!({"state": "off"}));
             return json!(true);
         }
@@ -608,13 +638,31 @@ impl Backend {
                 o.show_orig = v;
             }
         }
+        if let Some(chat) = p["chat"].as_bool() {
+            let mut o = self.overlay.lock().unwrap();
+            if chat != o.show_chat {
+                o.show_chat = chat;
+                o.width = if chat { 420.0 * o.scale } else { 900.0 * o.scale };
+                let height = if chat { 520.0 * o.scale } else { 140.0 * o.scale };
+                if let Some(w) = self.app.get_webview_window("overlay") {
+                    let _ = w.set_size(tauri::LogicalSize::new(o.width, height));
+                    if let Ok(Some(m)) = w.primary_monitor() {
+                        let sf = m.scale_factor();
+                        let a = m.work_area();
+                        let x = (f64::from(a.position.x) + f64::from(a.size.width)) / sf - o.width - 24.0;
+                        let y = f64::from(a.position.y) / sf + 48.0;
+                        let _ = w.set_position(tauri::LogicalPosition::new(x, y));
+                    }
+                }
+            }
+        }
         self.overlay_push_style();
         json!(true)
     }
 
     fn overlay_push_style(&self) {
         let o = self.overlay.lock().unwrap();
-        let _ = self.app.emit("overlay-style", json!({"size": (o.font_px * o.scale).trunc(), "bg": o.bg_alpha, "orig": o.show_orig, "hint": (12.0 * o.scale).trunc()}));
+        let _ = self.app.emit("overlay-style", json!({"size": (o.font_px * o.scale).trunc(), "bg": o.bg_alpha, "orig": o.show_orig, "chat": o.show_chat, "hint": (12.0 * o.scale).trunc()}));
     }
 
     /// From the caption window: "ready", "hide", or "wheel" (text size; with Ctrl, width).
@@ -634,7 +682,7 @@ impl Backend {
                         (o.width, cur_h)
                     } else {
                         o.font_px = (o.font_px + step).clamp(14.0, 80.0);
-                        (o.width, (o.font_px * o.scale * 3.6).max(80.0))
+                        (o.width, if o.show_chat { cur_h } else { (o.font_px * o.scale * 3.6).max(80.0) })
                     }
                 };
                 let _ = w.set_size(tauri::LogicalSize::new(width, height));

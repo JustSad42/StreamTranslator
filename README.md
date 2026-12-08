@@ -18,6 +18,8 @@ Works with Twitch, YouTube and Kick VODs, and with video files on your PC (**Vid
 
 1. Choose how to find the moment:
    - **Their VOD**: paste their VOD link (Twitch, YouTube or Kick), or type a Twitch channel name to pick from their recent VODs.
+     For a broadcast still live, paste its Twitch archive link from the channel's Videos page. Use **Refresh archive**
+     to see how much Twitch has published. Enter a start and end within that range.
      A link with `?t=1h02m30s` starts the section there.
    - **Sync from my VOD**: give your VOD, when the game started and ended in *your* VOD, and one or more of
      their channels. The app finds each one's VOD covering that moment and maps the times, using when each
@@ -35,6 +37,10 @@ Works with Twitch, YouTube and Kick VODs, and with video files on your PC (**Vid
    - `*.en.srt`
    - `*.transcript.txt` with VOD timestamps
    - optionally original-language subtitles
+   - With **Include translated chat**, a second MP4 shows Twitch replay chat alongside the video. Open
+     **Edit subtitles** to preview the synchronized chat or retry a delayed replay without repeating speech translation.
+     Chat replay requires [TwitchDownloaderCLI 1.56.6 Windows x64](https://github.com/lay295/TwitchDownloader/releases/tag/1.56.6).
+     Extract it into the `twitch-downloader` folder under `%LOCALAPPDATA%/StreamTranslator`, or put it beside the app.
 5. **Edit subtitles**: watch the clip with the subtitles exactly as they'll be burned in, fix text or timing
    (split, set start/end at the playhead, add or delete lines), then **Save & burn video** to re-burn without
    translating again. The original `.srt` is kept as a backup.
@@ -49,7 +55,7 @@ Type a channel (or paste any Twitch / YouTube / Kick live link) and press **Go l
 - **Translate chat**: their Twitch chat, translated on your GPU with Meta's NLLB model (one-time 1.2 GB
   download). Emotes, laughs ("jajaja", "kkkk") and messages already in English are left as they are.
 - **Isolate voices**: same as for clips, adds ~0.4 s per line.
-- **Floating caption window**: always on top. Drag it over any player. Scroll to change text size.
+- **Floating caption window**: always on top. Drag it over any player, or enable **Show chat in floating window** and place it beside your player. Scroll to change text size.
 - **OBS browser source**: click *Get link* and add it in OBS as a Browser source to put the captions on your
   own stream. Add `?size=56&bg=0.4&bottom=8` to the link to change the style.
 - A transcript and SRT saved to `Videos\StreamTranslator\Live\`.

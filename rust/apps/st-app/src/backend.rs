@@ -283,6 +283,10 @@ impl Backend {
                 self.queue_changed();
                 json!(true)
             }
+            "subs.retry_chat" => {
+                let job = json!({"kind": "replay_chat", "folder": s(p, "folder"), "label": "Retry Twitch chat replay"});
+                json!(self.queue_add(vec![job])[0])
+            }
             "subs.open" => self.subs_open(&s(p, "folder"))?,
             "subs.save" => self.subs_save(&s(p, "folder"), &p["cues"])?,
             "subs.burn" => {
@@ -781,7 +785,11 @@ impl Backend {
                 m.remove("champions");
             }
             logs::info(&format!("Job started: {label} ({kind}) {shown}"));
-            let r = if kind == "clip" { self.run_clip(&params, &label, &cb) } else { self.run_burn(&params, &cb) };
+            let r = match kind.as_str() {
+                "clip" => self.run_clip(&params, &label, &cb),
+                "replay_chat" => self.retry_chat(&params, &cb),
+                _ => self.run_burn(&params, &cb),
+            };
             let (status, error, result) = match r {
                 Ok(res) => {
                     logs::info(&format!("Job finished: {label}"));
@@ -833,6 +841,8 @@ impl Backend {
         let or = |k: &str, d: &str| Some(s(p, k)).filter(|v| !v.is_empty()).unwrap_or(d.into());
         let params = JobParams {
             url: s(p, "url"),
+            growing_archive: b(p, "growing_archive", false),
+            replay_chat: b(p, "replay_chat", false),
             start: f(p, "start"),
             end: f(p, "end"),
             out_dir: PathBuf::from(out_dir),
@@ -856,6 +866,7 @@ impl Backend {
         let r = run_job(&params, cb, &self.engines)?;
         self.emit("model.status", json!({"state": "ready", "name": params.model, "device": self.engines.whisper_device(&params.model)}));
         let m = &r.meta;
+        let chat_video = m["chat_video"].as_str().map(|name| path_str(&r.folder.join(name)));
         let thumb = m["thumb"].as_str().map(|t| path_str(&r.folder.join(t)));
         let mut entry = Map::new();
         for (k, v) in [
@@ -863,7 +874,7 @@ impl Backend {
             ("vod_url", m["vod_url"].clone()), ("vod_id", m["vod_id"].clone()), ("start", m["start"].clone()), ("end", m["end"].clone()),
             ("language", json!(r.language)), ("language_name", json!(lang_name(Some(&r.language)))), ("lines", json!(r.segments)),
             ("thumb", json!(thumb)), ("clip", json!(path_str(&r.clip))), ("srt", json!(path_str(&r.srt))), ("transcript", json!(path_str(&r.transcript))),
-            ("subbed", json!(r.subbed.as_deref().map(path_str))), ("seconds", py::f(r.seconds)),
+            ("chat_video", json!(chat_video)), ("subbed", json!(r.subbed.as_deref().map(path_str))), ("seconds", py::f(r.seconds)),
         ] {
             entry.insert(k.into(), v);
         }
@@ -872,9 +883,25 @@ impl Backend {
         self.notify("Translation finished", &format!("{}: {} lines from {}", s(m, "channel"), r.segments, lang_name(Some(&r.language))));
         Ok(json!({
             "folder": path_str(&r.folder), "clip": path_str(&r.clip), "srt": path_str(&r.srt), "transcript": path_str(&r.transcript),
-            "subbed": r.subbed.as_deref().map(path_str), "language": r.language, "language_name": lang_name(Some(&r.language)),
+            "chat_video": chat_video, "chat_error": m["chat_error"], "subbed": r.subbed.as_deref().map(path_str), "language": r.language, "language_name": lang_name(Some(&r.language)),
             "probability": r.probability, "segments": r.segments, "seconds": r.seconds, "history_id": e["id"], "channel": m["channel"],
         }))
+    }
+
+    fn retry_chat(&self, p: &Value, cb: &Callbacks) -> Result<Value> {
+        let folder = s(p, "folder");
+        let path = Path::new(&folder);
+        (cb.stage)(1, 1, "Fetching and rendering Twitch chat");
+        st_job::replay::retry(path, cb, &self.engines)?;
+        let meta = read_meta(path)?;
+        let chat_video = meta["chat_video"].as_str().map(|name| path_str(&path.join(name)));
+        for e in self.history.listing() {
+            if s(&e, "folder") == folder {
+                self.history.update(&s(&e, "id"), &json!({"chat_video": chat_video}))?;
+            }
+        }
+        self.emit("history.changed", json!({}));
+        Ok(json!({"folder": folder, "chat_video": chat_video, "chat_status": meta["chat_status"]}))
     }
 
     fn run_burn(&self, p: &Value, cb: &Callbacks) -> Result<Value> {
@@ -903,7 +930,7 @@ impl Backend {
             bail!(JobError("The clip file for these subtitles is missing.".into()));
         }
         let poster = meta["thumb"].as_str().and_then(|t| file_url(&fp.join(t)));
-        Ok(json!({"cues": cues, "video": file_url(&clip), "meta": meta, "folder": folder, "poster": poster}))
+        Ok(json!({"cues": cues, "video": file_url(&clip), "meta": meta, "folder": folder, "poster": poster, "chat": st_job::replay::messages(fp)}))
     }
 
     fn subs_save(&self, folder: &str, cues: &Value) -> Result<Value> {

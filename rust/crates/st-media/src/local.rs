@@ -18,23 +18,26 @@ pub const SITE: &str = "local";
 pub const CHANNEL: &str = "Video file";
 
 /// What `ffmpeg -i` says about a file: length and whether it has picture and sound.
-struct Probe {
-    duration: f64,
+pub(crate) struct Probe {
+    pub(crate) duration: f64,
+    pub(crate) start_time: f64,
     video: bool,
     audio: bool,
 }
 
 static DURATION: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"Duration: (\d+):(\d\d):(\d\d(?:\.\d+)?)").unwrap());
+static START_TIME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)Duration: [^,]+, start: (-?\d+(?:\.\d+)?)").unwrap());
 static STREAM: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^\s*Stream #\d+:\d+.*?: (Video|Audio): (\S+)").unwrap());
 
-fn probe(path: &Path) -> Result<Probe> {
+pub(crate) fn probe(path: &Path) -> Result<Probe> {
     let out = command(&ffmpeg_exe()?).args(["-hide_banner", "-nostdin", "-i"]).arg(path).output()?;
     let err = String::from_utf8_lossy(&out.stderr);
     let duration = DURATION
         .captures(&err)
         .map(|c| c[1].parse::<f64>().unwrap_or(0.0) * 3600.0 + c[2].parse::<f64>().unwrap_or(0.0) * 60.0 + c[3].parse::<f64>().unwrap_or(0.0))
         .unwrap_or(0.0);
-    let mut p = Probe { duration, video: false, audio: false };
+    let start_time = START_TIME.captures(&err).and_then(|c| c[1].parse::<f64>().ok()).unwrap_or(f64::NAN);
+    let mut p = Probe { duration, start_time, video: false, audio: false };
     for c in STREAM.captures_iter(&err) {
         // cover art in music files shows up as a one-frame "video" stream
         let still = matches!(&c[2], "mjpeg" | "png" | "bmp") && err.contains("(attached pic)");

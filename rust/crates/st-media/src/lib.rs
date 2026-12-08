@@ -2,6 +2,7 @@
 //! and Kick's video API.
 
 pub mod ffmpeg;
+pub mod replay_chat;
 pub mod hub;
 pub mod local;
 pub mod tools;

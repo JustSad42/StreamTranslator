@@ -3,6 +3,7 @@
 //! Stage names, log lines and output files are the same as the Python version's.
 
 pub mod engines;
+pub mod replay;
 
 use std::{
     path::{Path, PathBuf},
@@ -42,6 +43,8 @@ const JUNK: &[&str] = &[
 pub struct JobParams {
     pub url: String,
     pub start: f64,
+    pub growing_archive: bool,
+    pub replay_chat: bool,
     pub end: f64,
     pub out_dir: PathBuf,
     pub quality: String,
@@ -73,6 +76,8 @@ pub struct JobParams {
 impl Default for JobParams {
     fn default() -> Self {
         JobParams {
+            growing_archive: false,
+            replay_chat: false,
             url: String::new(),
             start: 0.0,
             end: 0.0,
@@ -141,6 +146,8 @@ fn downloads(folder: &Path) -> Map<String, Value> {
 }
 
 fn remember_download(folder: &Path, kind: &str, file: &Path, quality: Option<&str>) -> Result<()> {
+    static WRITE_LOCK: Mutex<()> = Mutex::new(());
+    let _guard = WRITE_LOCK.lock().unwrap();
     let mut d = downloads(folder);
     let size = std::fs::metadata(file)?.len();
     d.insert(kind.into(), json!({"file": file.file_name().unwrap().to_string_lossy(), "quality": quality, "size": size, "at": py::f(now())}));
@@ -241,11 +248,12 @@ pub fn run_whisper(
 
 pub fn run_job(p: &JobParams, cb: &Callbacks, engines: &Engines) -> Result<JobResult> {
     let t0 = Instant::now();
-    if p.end - p.start < 2.0 {
+    if !p.start.is_finite() || !p.end.is_finite() || p.start < 0.0 || p.end - p.start < 2.0 {
         return job_err("Pick a section at least a few seconds long.");
     }
     let mut two_step = p.method == "two-step";
     let need_video = p.burn;
+    let want_chat = p.replay_chat && need_video;
     // a video file on this PC: same steps, but the sections are cut from the file instead of downloaded
     let local = st_core::vod::local_video(&p.url).is_some();
     let (s_info, s_audio, s_video) =
@@ -269,6 +277,9 @@ pub fn run_job(p: &JobParams, cb: &Callbacks, engines: &Engines) -> Result<JobRe
     if need_video {
         stages.extend([s_video, "Burning subtitles into video"]);
     }
+    if want_chat {
+        stages.push("Translating Twitch chat");
+    }
     let n = stages.len();
     let step = Mutex::new(0usize);
     let stage = |label: &str| {
@@ -281,7 +292,12 @@ pub fn run_job(p: &JobParams, cb: &Callbacks, engines: &Engines) -> Result<JobRe
     let log = |s: &str| (cb.log)(s);
 
     stage(stages[0]);
-    let info = Arc::new(ytdlp::fetch_info(&p.url)?); // always re-read: Twitch playlist tokens expire
+    let mut info = ytdlp::fetch_info(&p.url)?; // always re-read: Twitch playlist tokens expire
+    info.growing_archive |= p.growing_archive && info.site == "twitch";
+    if info.growing_archive && p.end > info.duration {
+        return job_err(format!("The Twitch archive is available through {}. Refresh and retry when your end timestamp is available.", format_ts(info.duration)));
+    }
+    let info = Arc::new(info);
     let end = if info.duration > 0.0 { p.end.min(info.duration) } else { p.end };
     let start = p.start.max(0.0);
     let dur = end - start;
@@ -290,6 +306,7 @@ pub fn run_job(p: &JobParams, cb: &Callbacks, engines: &Engines) -> Result<JobRe
     let id = safe_name(&info.id);
     let base = format!("{}_{}_{}-{}", safe_name(&info.channel), if info.id.is_empty() { "vod".into() } else { id }, format_hms_tag(start), format_hms_tag(end));
     // like Python's Path: "C:/x" is shown as "C:\x"
+    let base = if info.growing_archive { format!("{base}-archive-{:016x}-{:016x}", start.to_bits(), end.to_bits()) } else { base };
     let folder = PathBuf::from(p.out_dir.to_string_lossy().replace('/', "\\")).join(&base);
     std::fs::create_dir_all(&folder)?;
     let audio_file = folder.join(format!("{base}.m4a"));
@@ -299,7 +316,8 @@ pub fn run_job(p: &JobParams, cb: &Callbacks, engines: &Engines) -> Result<JobRe
     // The video downloads in the background while Whisper works on the sound.
     let stop_video = Cancel::new();
     let vprog = Arc::new(Mutex::new(0.0f64));
-    let have_video = if need_video { cached(&folder, "video", Some(&p.quality)) } else { None };
+    let valid_cut = |file: &PathBuf| !info.growing_archive || ffmpeg::archive_cut_complete(file, dur);
+    let have_video = if need_video { cached(&folder, "video", Some(&p.quality)).filter(valid_cut) } else { None };
     let mut video_thread = None;
     if need_video && have_video.is_some() {
         log(&if local { "Reusing the video cut earlier.".to_string() } else { format!("Reusing the {} video downloaded earlier.", p.quality) });
@@ -341,7 +359,7 @@ pub fn run_job(p: &JobParams, cb: &Callbacks, engines: &Engines) -> Result<JobRe
 
     let body = (|| -> Result<JobResult> {
         stage(s_audio);
-        if cached(&folder, "audio", None).is_some() {
+        if cached(&folder, "audio", None).filter(valid_cut).is_some() {
             log(if local { "Reusing the audio cut earlier." } else { "Reusing the audio downloaded earlier." });
         } else {
             let bg = if video_thread.is_some() && local { ", the video in the background.".to_string() } else if video_thread.is_some() { format!(", the {} video in the background.", p.quality) } else { ".".into() };
@@ -559,9 +577,9 @@ pub fn run_job(p: &JobParams, cb: &Callbacks, engines: &Engines) -> Result<JobRe
                 h.join().map_err(|_| JobError("The video download crashed.".into()))??;
             }
             (cb.progress)(1.0);
-            shift = match ffmpeg::decode_audio(&video_file) {
-                Ok(v) => format!("{:.3}", audio_offset(&raw, &v, 15.0)).parse().unwrap(),
-                Err(_) => 0.0,
+            shift = match (!info.growing_archive).then(|| ffmpeg::decode_audio(&video_file)) {
+                Some(Ok(v)) => format!("{:.3}", audio_offset(&raw, &v, 15.0)).parse().unwrap(),
+                _ => 0.0,
             };
             if f64::abs(shift) >= 0.05 {
                 log(&format!("The video starts {:.1} s {}; subtitles moved to match.", shift.abs(), if shift > 0.0 { "earlier" } else { "later" }));
@@ -604,6 +622,22 @@ pub fn run_job(p: &JobParams, cb: &Callbacks, engines: &Engines) -> Result<JobRe
             meta["subbed"] = fname(&out).into();
             write_meta(&folder, &meta)?;
             subbed = Some(out);
+        }
+        if want_chat && info.site == "twitch" {
+            stage("Translating Twitch chat");
+            meta["chat_status"] = "pending".into();
+            meta["chat_translator"] = p.translator.clone().into();
+            write_meta(&folder, &meta)?;
+            match replay::prepare(&folder, &meta, subbed.as_deref().unwrap(), cb, engines) {
+                Ok(()) => meta = read_meta(&folder)?,
+                Err(e) => {
+                    cancel.check()?;
+                    log(&format!("Chat replay: {e}"));
+                    meta["chat_status"] = "unavailable".into();
+                    meta["chat_error"] = e.to_string().into();
+                    write_meta(&folder, &meta)?;
+                }
+            }
         }
         (cb.progress)(1.0);
         Ok(JobResult {
@@ -674,6 +708,11 @@ pub fn reburn(folder: &Path, position: &str, size: &str, cb: &Callbacks) -> Resu
     let dur = (meta["end"].as_f64().unwrap_or(0.0) - meta["start"].as_f64().unwrap_or(0.0)).max(1.0);
     let log = |m: &str| (cb.log)(m);
     ffmpeg::burn_subtitles(&clip, &srt, &out, position, size, dur, &*cb.progress, &log, &cb.cancel)?;
+    let rows = replay::messages(folder);
+    if !rows.is_empty() {
+        let chat_out = replay::render(folder, &out, &rows, (dur + meta["shift"].as_f64().unwrap_or_default()).max(1.0), cb)?;
+        meta["chat_video"] = chat_out.file_name().unwrap().to_string_lossy().into_owned().into();
+    }
     meta["subbed"] = out.file_name().unwrap().to_string_lossy().into_owned().into();
     meta["position"] = position.into();
     meta["size"] = size.into();

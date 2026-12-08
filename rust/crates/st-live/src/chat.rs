@@ -173,6 +173,9 @@ impl ChatSession {
                 }
             }
             for (m, en) in batch.iter().zip(outs) {
+                if self.stop_event.is_set() {
+                    break;
+                }
                 let en = en.filter(|e| !e.is_empty() && e.trim().to_lowercase() != m.text.trim().to_lowercase());
                 (self.emit)("chat.message", msg_json(m, en));
             }

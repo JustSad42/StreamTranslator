@@ -11,6 +11,7 @@ regex.workspace = true
 ureq.workspace = true
 image.workspace = true
 base64 = "0.22"
+url = "2"
 
 [dev-dependencies]
 serde_json.workspace = true

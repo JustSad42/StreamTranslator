@@ -75,7 +75,8 @@
           <div class="vod-meta">
             <div class="eyebrow">Step 2 · pick the section</div>
             <h3 id="vodTitle"></h3>
-            <div class="muted" id="vodSub"></div>
+            <div class="muted" id="vodSub" role="status"></div>
+            <button type="button" class="btn ghost sm" id="archiveRefresh" hidden>Refresh archive</button>
           </div>
           <button class="btn ghost icon" id="vodOpen" title="Open the VOD at the start"><i class="ic ic-ext"></i></button>
         </div>
@@ -104,13 +105,13 @@
           <div class="time-box">
             <span>Start</span>
             <button class="nudge" data-h="0" data-d="-10">−10</button><button class="nudge" data-h="0" data-d="-1">−1</button>
-            <input class="time" id="startIn">
+            <input class="time" id="startIn" aria-describedby="vodSub">
             <button class="nudge" data-h="0" data-d="1">+1</button><button class="nudge" data-h="0" data-d="10">+10</button>
           </div>
           <div class="time-box">
             <span>End</span>
             <button class="nudge" data-h="1" data-d="-10">−10</button><button class="nudge" data-h="1" data-d="-1">−1</button>
-            <input class="time" id="endIn">
+            <input class="time" id="endIn" aria-describedby="vodSub">
             <button class="nudge" data-h="1" data-d="1">+1</button><button class="nudge" data-h="1" data-d="10">+10</button>
           </div>
           <div class="zoom-box">
@@ -176,6 +177,7 @@
         <div class="fld"><span>Subtitle size</span>
           <div class="seg full" id="sizeSeg"><button data-v="Small">S</button><button data-v="Medium" class="on">M</button><button data-v="Large">L</button></div>
         </div>
+        <label class="toggle" id="replayOption" hidden><input type="checkbox" id="replayTog"><span class="sw"></span><div><b>Include translated chat</b><em>Show chat replay alongside the video</em></div></label>
         <label class="toggle"><input type="checkbox" id="burnTog" checked><span class="sw"></span><div><b>Burn subtitles into video</b><em>Ready to post or edit</em></div></label>
         <label class="toggle"><input type="checkbox" id="origTog"><span class="sw"></span><div><b>Original-language subtitles too</b><em>Runs Whisper a second time</em></div></label>
         <div class="fld"><span>Save to</span>
@@ -300,6 +302,7 @@
       </div>
       <div class="card">
         <div class="eyebrow">Show captions</div>
+        <label class="toggle"><input type="checkbox" id="ovChat"><span class="sw"></span><div><b>Show chat in floating window</b><em>Place captions and translated chat beside your player</em></div></label>
         <label class="toggle"><input type="checkbox" id="ovTog"><span class="sw"></span><div><b>Floating caption window</b><em>Always on top. Drag it over any player</em></div></label>
         <label class="fld"><span>Text size <em id="ovFontV">30px</em></span><input type="range" id="ovFont" min="16" max="72" value="30"></label>
         <label class="fld"><span>Background <em id="ovBgV">55%</em></span><input type="range" id="ovBg" min="0" max="100" value="55"></label>
@@ -451,12 +454,18 @@
     </div>
     <div class="ed-body">
       <div class="ed-left">
-        <div class="ed-video">
+        <div class="ed-preview">\n        <div class="ed-video">
           <video id="edVideo" controls preload="auto"></video>
           <div class="ed-sub" id="edSub"></div>
           <div class="ed-loading" id="edLoading"><div class="spinner"></div><span>Preparing preview…</span><div class="bar"><div class="bar-fill" id="edBar"></div></div></div>
         </div>
+        <aside id="edChat" class="ed-chat" aria-labelledby="edChatTitle" hidden>
+          <b id="edChatTitle">Twitch chat replay</b>
+          <div id="edChatRows"></div>
+        </aside>
+        </div>
         <div class="ed-tools">
+          <button type="button" class="btn ghost sm" id="retryChat" hidden>Retry Twitch chat</button>
           <button class="btn ghost sm" id="edSetStart" title="Set the selected line's start to the playhead ([)">⇤ Start here</button>
           <button class="btn ghost sm" id="edSetEnd" title="Set the selected line's end to the playhead (])">End here ⇥</button>
           <button class="btn ghost sm" id="edSplit" title="Split the selected line at the playhead">Split</button>

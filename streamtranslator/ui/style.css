@@ -603,3 +603,8 @@ body.dragging .drop-hint{opacity:1}
       }
     }
   }
+
+.ed-preview { display: grid; grid-template-columns: minmax(0, 1fr) min(25%, 220px); align-items: start; }
+.ed-preview:has(.ed-chat[hidden]) { display: block; }
+.ed-chat { padding: .6rem; color: #eee; background: #171421; overflow: auto; max-height: 320px; }
+.ed-chat p { font-size: .82rem; margin: .55rem 0; overflow-wrap: anywhere; }

@@ -55,3 +55,14 @@ pub fn ytdlp_exe() -> Result<PathBuf, JobError> {
         .or_else(|| on_path("yt-dlp.exe"))
         .ok_or_else(|| JobError("yt-dlp.exe was not found next to the app.".into()))
 }
+
+/// Optional pinned TwitchDownloaderCLI Windows x64 release.
+pub fn twitch_downloader_exe() -> Result<PathBuf, JobError> {
+    std::env::var_os("ST_TWITCH_DOWNLOADER").map(PathBuf::from)
+        .into_iter()
+        .chain(exe_dir().map(|dir| dir.join("TwitchDownloaderCLI.exe")))
+        .chain(Some(st_core::paths::local_dir().join("twitch-downloader").join("TwitchDownloaderCLI.exe")))
+        .find(|path| path.is_file())
+        .or_else(|| on_path("TwitchDownloaderCLI.exe"))
+        .ok_or_else(|| JobError("Install the optional TwitchDownloaderCLI 1.56.6 Windows x64 component to enable Twitch chat replay. Put TwitchDownloaderCLI.exe in %LOCALAPPDATA%\\StreamTranslator\\twitch-downloader or next to StreamTranslator.".into()))
+}

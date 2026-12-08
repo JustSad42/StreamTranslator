@@ -146,10 +146,104 @@ It may have been moved, renamed or deleted.", url.trim_matches('"')));
     if s(&info, "_type") == "playlist" {
         return job_err("That link is a channel or playlist. Paste a single VOD link (twitch.tv/videos/123…, a YouTube video, or a Kick video).");
     }
-    if truthy(info.get("is_live")) {
-        return job_err("That stream is live. Use the Live tab, or wait for the VOD.");
+    let growing = truthy(info.get("is_live"));
+    if growing && s(&info, "extractor_key") != "TwitchVod" {
+        return job_err("Paste the Twitch archive link (twitch.tv/videos/123…) to select a section while a broadcast is live.");
     }
-    vod_from_json(&info, &url)
+    let mut vod = vod_from_json(&info, &url)?;
+    vod.growing_archive = growing;
+    if growing {
+        vod.duration = archive_edge(vod.source_stream(), &vod.user_agent)?;
+    }
+    Ok(vod)
+}
+
+/// A Twitch archive's seekable extent, based on the published segments.
+pub fn archive_edge(url: &str, user_agent: &str) -> Result<f64> {
+    let (manifest, _) = archive_manifest(url, user_agent)?;
+    playlist_extent(&manifest)
+}
+
+fn archive_manifest(url: &str, user_agent: &str) -> Result<(String, url::Url)> {
+    let agent = ureq::Agent::config_builder().timeout_global(Some(std::time::Duration::from_secs(20))).build().new_agent();
+    let mut response = agent.get(url).header("User-Agent", user_agent).call()?;
+    use ureq::ResponseExt;
+    let base = url::Url::parse(&response.get_uri().to_string())?;
+    let manifest = response.body_mut().with_config().limit(8 * 1024 * 1024).read_to_string()?;
+    Ok((manifest, base))
+}
+
+pub(crate) fn archive_playlist(url: &str, user_agent: &str, start: f64, end: f64) -> Result<(String, f64)> {
+    let (manifest, base) = archive_manifest(url, user_agent)?;
+    bounded_playlist(&manifest, &base, start, end)
+}
+
+fn bounded_playlist(manifest: &str, base: &url::Url, start: f64, end: f64) -> Result<(String, f64)> {
+    let edge = playlist_extent(manifest)?;
+    if end > edge {
+        return job_err(format!("The selected Twitch rendition is available through {}. Refresh or try another quality.", st_core::timefmt::format_ts(edge)));
+    }
+    let mut tags = String::new();
+    let mut segments = Vec::new();
+    let mut offset = 0.0;
+    let mut duration = 0.0;
+    let mut target = 1.0_f64;
+    for line in manifest.lines().map(str::trim).filter(|line| !line.is_empty()) {
+        if let Some(value) = line.strip_prefix("#EXTINF:") {
+            duration = value.split(',').next().unwrap_or("").parse::<f64>()?;
+        } else if line == "#EXT-X-DISCONTINUITY" {
+            tags.push_str("#EXT-X-DISCONTINUITY\n");
+        } else if ["#EXT-X-KEY:", "#EXT-X-MAP:", "#EXT-X-BYTERANGE:"].iter().any(|tag| line.starts_with(tag)) {
+            return job_err("This Twitch archive uses a playlist format that cannot be cut accurately.");
+        } else if !line.starts_with('#') && duration > 0.0 {
+            let url = base.join(line)?;
+            if url.scheme() != "https" {
+                return job_err("The Twitch archive returned an invalid segment URL.");
+            }
+            segments.push((offset, duration, std::mem::take(&mut tags), url));
+            target = target.max(duration.ceil());
+            offset += duration;
+            duration = 0.0;
+        }
+    }
+    if offset < end {
+        return job_err("Twitch has not published the complete interval.");
+    }
+    let first = segments.partition_point(|(at, duration, _, _)| at + duration <= start).saturating_sub(1);
+    let mut out = format!("#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:{target}\n#EXT-X-MEDIA-SEQUENCE:0\n");
+    let origin = segments[first].0;
+    for (at, duration, tags, url) in &segments[first..] {
+        if *at >= end {
+            break;
+        }
+        out.push_str(tags);
+        out.push_str(&format!("#EXTINF:{duration:.6},\n{url}\n"));
+    }
+    out.push_str("#EXT-X-ENDLIST\n");
+    Ok((out, start - origin))
+}
+
+fn playlist_extent(manifest: &str) -> Result<f64> {
+    let mut duration = 0.0;
+    for line in manifest.lines().map(str::trim) {
+        if line.strip_prefix("#EXT-X-TWITCH-ELAPSED-SECS:").and_then(|v| v.parse::<f64>().ok()).is_some_and(|v| v > 0.0) {
+            return job_err("Twitch is only serving a rolling live window. Paste the broadcast's archive link.");
+        }
+        if line.strip_prefix("#EXT-X-MEDIA-SEQUENCE:").is_some_and(|seq| seq.trim() != "0") {
+            return job_err("Twitch is only serving a rolling live window. Paste the broadcast's archive link.");
+        }
+        if let Some(segment) = line.strip_prefix("#EXTINF:") {
+            let seconds = segment.split(',').next().unwrap_or("").parse::<f64>()?;
+            if !seconds.is_finite() || seconds <= 0.0 {
+                return job_err("Twitch returned an invalid archive segment duration.");
+            }
+            duration += seconds;
+        }
+    }
+    if duration <= 0.0 || !manifest.starts_with("#EXTM3U") {
+        return job_err("Twitch has not published seekable archive segments yet. Refresh and try again.");
+    }
+    Ok(duration)
 }
 
 /// The VodInfo for yt-dlp's JSON (separate so it can be tested without the network).
@@ -316,4 +410,24 @@ pub fn resolve_live(text: &str) -> Result<LiveInfo> {
     let first = |keys: &[&str]| keys.iter().map(|k| s(&info, k)).find(|v| !v.is_empty()).unwrap_or("").to_string();
     let channel = Some(first(&["uploader", "uploader_id", "channel"])).filter(|c| !c.is_empty()).unwrap_or(value);
     Ok(LiveInfo { url, audio: audio_url, preview, ua, title: first(&["description", "title"]), channel, thumbnail: s(&info, "thumbnail").to_string() })
+}
+
+#[cfg(test)]
+mod archive_tests {
+    use super::*;
+
+    #[test]
+    fn bounded_archive_keeps_preroll_and_requested_segments() {
+        let manifest = "#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:0\n#EXTINF:10,\n0.ts\n#EXTINF:10,\n1.ts\n#EXTINF:10,\n2.ts\n#EXTINF:10,\n3.ts\n";
+        let base = url::Url::parse("https://example.com/vod/index.m3u8").unwrap();
+        let (slice, offset) = bounded_playlist(manifest, &base, 21.25, 30.0).unwrap();
+        assert_eq!(offset, 11.25);
+        assert!(slice.contains("https://example.com/vod/1.ts"));
+        assert!(slice.contains("https://example.com/vod/2.ts"));
+        assert!(!slice.contains("/0.ts"));
+        assert!(!slice.contains("/3.ts"));
+        assert!(slice.ends_with("#EXT-X-ENDLIST\n"));
+        assert!(bounded_playlist(manifest, &base, 39.0, 41.0).is_err());
+        assert!(playlist_extent(&manifest.replace("SEQUENCE:0", "SEQUENCE:10")).is_err());
+    }
 }

@@ -17,6 +17,8 @@ pub struct VodInfo {
     pub title: String,
     pub channel: String,
     pub duration: f64,
+    #[serde(default)]
+    pub growing_archive: bool,
     /// quality label ("Source", "720p", "480p", "Audio") -> stream URL
     pub streams: BTreeMap<String, String>,
     pub preview_stream: String,
@@ -39,7 +41,7 @@ impl VodInfo {
     pub fn to_dict(&self) -> serde_json::Value {
         serde_json::json!({
             "url": self.url, "id": self.id, "title": self.title, "channel": self.channel,
-            "duration": self.duration, "url_start": self.url_start, "start_ts": self.start_ts,
+            "duration": self.duration, "growing_archive": self.growing_archive, "url_start": self.url_start, "start_ts": self.start_ts,
             "thumbnail": self.thumbnail, "storyboard": self.storyboard, "site": self.site,
             "link": vod_link(self, 0.0),
         })
